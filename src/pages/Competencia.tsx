@@ -14,6 +14,7 @@ import {
   LoaderCircle,
   Search,
   AlertTriangle,
+  Filter,
   Settings
 } from 'lucide-react'
 
@@ -32,7 +33,7 @@ import {
   addEmployeeToCompetency,
   listStatusOptions,
   createStatusOption,
-  setStatusOptionsActive,
+  setStatusArchived,
   getCompanyName
 } from '../services/competencyService'
 
@@ -57,6 +58,9 @@ import {
 import { formatBRL } from '../utils/money'
 
 import { useCurrentYear } from '../hooks/useCurrentYear'
+
+
+const hiddenStatuses = new Set(['outra', 'doida', 'lololoo'])
 
 interface CompanyData {
   companyName: string
@@ -370,8 +374,9 @@ export default function Competencia() {
 
     })
 
-  const [options, setOptions] =
+  const [allOptions, setOptions] =
     useState<StatusOption[]>([])
+  const options = allOptions.filter(item => item.sort_order >= 0)
 
   const [loading, setLoading] =
     useState(true)
@@ -388,6 +393,7 @@ export default function Competencia() {
   const [modalCompanyId, setModalCompanyId] =
     useState<CompanyId | null>(null)
 
+  const [statusFilter, setStatusFilter] = useState('')
   const [statusOpen, setStatusOpen] =
     useState(false)
 
@@ -495,7 +501,7 @@ export default function Competencia() {
 
         })
 
-        setOptions(statusOptions)
+        setOptions(statusOptions.filter(option => !hiddenStatuses.has(option.label.trim().toLowerCase())))
 
       })
 
@@ -723,7 +729,14 @@ export default function Competencia() {
   const roster = selected?.from_previous_month
     ? employees.filter(employee => entryMap.has(employee.id))
     : employees
+  const statusLabel = options.find(option => option.id === statusFilter)?.label
   const visibleEmployees = roster
+    .filter(employee => {
+      const entry = entryMap.get(employee.id)
+      const included = Boolean(entry && !entry.removed)
+      const status = included ? entry?.status : draftStatuses[`${selectedId}:${employee.id}`] ?? entry?.status
+      return statusFilter === 'normal' ? !status : !statusFilter || status === statusLabel
+    })
     .filter(employee => normalizeSearch(employee.name).includes(normalizeSearch(search)))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
 
@@ -818,6 +831,8 @@ export default function Competencia() {
     })
 
     setSearch('')
+    setStatusFilter('')
+    setStatusOpen(false)
 
 
     setActionErrorData(null)
@@ -1021,7 +1036,7 @@ export default function Competencia() {
    * Restaurar ou incluir funcionário.
    */
 
-  const candidates = roster.filter(employee => {
+  const candidates = visibleEmployees.filter(employee => {
     const entry = entryMap.get(employee.id)
     return employee.company_id === activeCompanyId && (!entry || entry.removed)
   })
@@ -1117,42 +1132,29 @@ export default function Competencia() {
    * Cadastro de situações.
    */
 
-  async function addStatus(
-
-    label: string
-
-  ) {
-
-    const nextOrder = Math.max(
-
-      0,
-
-      ...options.map(option => option.sort_order)
-
-    ) + 1
-
-    const created = await createStatusOption(
-
-      label,
-
-      nextOrder
-
-    )
-
-    setOptions(previous => [
-
-      ...previous,
-
-      created
-
-    ])
-
+  async function archiveStatus(option: StatusOption, archived: boolean) {
+    const updated = await setStatusArchived(option, archived)
+    setOptions(previous => previous.map(item => item.id === updated.id ? updated : item)
+      .sort((a, b) => a.sort_order - b.sort_order))
+    if (archived) {
+      setStatusFilter(current => current === option.id ? '' : current)
+      setDraftStatuses(previous => Object.fromEntries(
+        Object.entries(previous).filter(([, value]) => value !== option.label)
+      ))
+    }
   }
 
-  async function toggleStatus(ids: string[], active: boolean) {
-    const updated = await setStatusOptionsActive(ids, active)
-    const byId = new Map(updated.map(option => [option.id, option]))
-    setOptions(previous => previous.map(item => byId.get(item.id) ?? item))
+  async function addStatus(label: string) {
+    const normalized = label.trim().toLowerCase()
+    if (hiddenStatuses.has(normalized)) throw new Error('Informe uma situação específica.')
+    const existing = allOptions.find(item => item.label.trim().toLowerCase() === normalized)
+    if (existing && existing.sort_order < 0) return archiveStatus(existing, false)
+    if (existing) {
+      throw new Error('Essa situação já está cadastrada.')
+    }
+    const nextOrder = Math.max(0, ...options.map(option => option.sort_order)) + 1
+    const created = await createStatusOption(label.trim(), nextOrder)
+    setOptions(previous => [...previous, created])
   }
 
   /*
@@ -1344,6 +1346,10 @@ export default function Competencia() {
             Lançamentos — {COMPANY_NAMES[activeCompanyId]}
 
           </h2>
+          <button type="button" aria-expanded={statusOpen} onClick={() => setStatusOpen(previous => !previous)}
+            className="ml-auto flex shrink-0 items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-2 text-sm">
+            <Settings size={16} /> Situações
+          </button>
 
         </div>
 
@@ -1416,9 +1422,25 @@ export default function Competencia() {
 
       )}
 
+      {statusOpen && (
+
+        <StatusOptionsPanel
+
+          options={options}
+
+          onAdd={addStatus}
+          onRemove={option => archiveStatus(option, true)}
+
+
+          onClose={() => setStatusOpen(false)}
+
+        />
+
+      )}
+
       {/* Busca */}
 
-      <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+      <div className="mb-3 flex gap-2">
 
         <div className="flex min-w-0 flex-1 items-center rounded-full border border-slate-300 bg-white px-3">
 
@@ -1452,42 +1474,27 @@ export default function Competencia() {
 
         </div>
 
-        <button
-
-          type="button"
-
-          onClick={() =>
-
-            setStatusOpen(previous => !previous)
-
-          }
-
-          className="flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-[9px] text-sm"
-
-        >
-
-          <Settings size={16} />
-
-          Situações
-
-        </button>
-
+        <label title="Filtrar por situação"
+          className={`relative grid size-10 shrink-0 place-items-center rounded-full border focus-within:ring-2 focus-within:ring-campos-navy focus-within:ring-offset-2 ${statusFilter ? 'border-campos-navy bg-campos-navy text-white' : 'border-slate-300 bg-white text-campos-navy'}`}>
+          <Filter size={18} aria-hidden="true" />
+          <select aria-label="Filtrar por situação" value={statusFilter}
+            onChange={event => setStatusFilter(event.target.value)}
+            className="absolute inset-0 size-full cursor-pointer text-center text-sm text-campos-navy opacity-0">
+            <option value="">Todas as situações</option>
+            <option value="normal">— normal —</option>
+            {options.filter(item => item.label.trim()).map(item =>
+              <option key={item.id} value={item.id}>{item.label}</option>
+            )}
+          </select>
+        </label>
       </div>
-
-      {statusOpen && (
-
-        <StatusOptionsPanel
-
-          options={options}
-
-          onAdd={addStatus}
-
-          onToggle={toggleStatus}
-
-          onClose={() => setStatusOpen(false)}
-
-        />
-
+      {statusFilter && (
+        <button type="button" onClick={() => setStatusFilter('')}
+          className="mb-3 flex items-center gap-2 rounded-full bg-campos-navy px-3 py-1.5 text-xs text-white"
+          aria-label="Limpar filtro de situação">
+          {statusFilter === 'normal' ? 'Normal' : statusLabel}
+          <span aria-hidden="true">×</span>
+        </button>
       )}
 
       {/* Avisos mensais */}
@@ -1543,8 +1550,8 @@ export default function Competencia() {
 
         <button type="button" onClick={() => void includeEmployees()}
           disabled={!entriesLoaded || !candidates.length || outsideBusy !== null || pending > 0}
-          title={`Adicionar todos da lista (${candidates.length})`}
-          aria-label="Adicionar todos da lista"
+          title={`Adicionar todos os visíveis (${candidates.length})`}
+          aria-label="Adicionar todos os visíveis"
           className="flex h-9 items-center justify-center gap-1 rounded-full bg-campos-navy px-3 text-white hover:bg-slate-700 disabled:opacity-40 md:w-10 md:px-0">
           {outsideBusy === 'all' ? <LoaderCircle size={17} className="animate-spin" /> : (
             <span className="relative"><Users size={17} /><span className="absolute -right-1.5 -top-1 text-xs leading-none">+</span></span>
@@ -1638,7 +1645,7 @@ export default function Competencia() {
                   <div className="col-start-1 min-w-0 md:col-start-3">
                     <StatusField key={key} name={employee.name} value={status} options={options}
                       disabled={outsideBusy === employee.id || outsideBusy === 'all'}
-                      onDraft={updateDraft} onCommit={updateDraft} />
+                      onCommit={updateDraft} />
                   </div>
                   <button type="button" disabled={outsideBusy !== null}
                     onClick={() => void includeEmployees(employee)}

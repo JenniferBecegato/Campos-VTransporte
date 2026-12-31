@@ -194,7 +194,21 @@ export async function listStatusOptions(): Promise<StatusOption[]> {
     throw new Error(error.message)
   }
 
-  return (data ?? []) as StatusOption[]
+  const options = (data ?? []) as StatusOption[]
+  const missing = ['Licença'].filter(label =>
+    !options.some(item => item.label.trim().toLowerCase() === label.toLowerCase())
+  )
+  if (!missing.length) return options
+
+  const order = Math.max(0, ...options.map(item => item.sort_order))
+  const result = await supabase.from('status_options').upsert(
+    missing.map((label, index) => ({ label, active: true, sort_order: order + index + 1 })),
+    { onConflict: 'label', ignoreDuplicates: true }
+  )
+  if (result.error) throw new Error(result.error.message)
+  const refreshed = await supabase.from('status_options').select('*').order('sort_order')
+  if (refreshed.error) throw new Error(refreshed.error.message)
+  return refreshed.data as StatusOption[]
 
 }
 
@@ -227,16 +241,17 @@ export async function createStatusOption(
 
 }
 
-export async function setStatusOptionsActive(ids: string[], active: boolean): Promise<StatusOption[]> {
+// A ordem negativa distingue remoções das antigas caixas desmarcadas.
+export async function setStatusArchived(option: StatusOption, archived: boolean): Promise<StatusOption> {
   const { data, error } = await supabase
     .from('status_options')
-    .update({ active })
-    .in('id', ids)
+    .update({ active: !archived, sort_order: -option.sort_order - 1 })
+    .eq('id', option.id)
     .select()
+    .single()
 
-  if (error) throw new Error(error.message)
-  if (data.length !== ids.length) throw new Error('Atualização incompleta.')
-  return data as StatusOption[]
+  if (error) throw new Error('Não foi possível atualizar a situação. Tente novamente.')
+  return data as StatusOption
 }
 
 export async function getCompanyName(

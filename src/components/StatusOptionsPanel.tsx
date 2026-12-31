@@ -1,40 +1,38 @@
 import { useState } from 'react'
+import { X } from 'lucide-react'
 import type { StatusOption } from '../types/competency'
 
 interface Props {
   options: StatusOption[]
   onAdd: (label: string) => Promise<void>
-  onToggle: (ids: string[], active: boolean) => Promise<void>
+  onRemove: (option: StatusOption) => Promise<void>
   onClose: () => void
 }
 
-export default function StatusOptionsPanel({ options, onAdd, onToggle, onClose }: Props) {
+export default function StatusOptionsPanel({ options, onAdd, onRemove, onClose }: Props) {
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const named = options.filter(option => option.label.trim())
-  const all = named.length > 0 && named.every(option => option.active)
-  const partial = !all && named.some(option => option.active)
-
-  async function save(ids?: string[], active = false) {
+  async function save(remove?: StatusOption) {
     setBusy(true)
     setError('')
     try {
-      if (ids) await onToggle(ids, active)
+      if (remove) await onRemove(remove)
       else {
         await onAdd(label.trim())
         setLabel('')
       }
-    } catch {
-      setError(ids ? 'Não foi possível atualizar as situações. Tente novamente.' : 'Não foi possível salvar o status. Confira se o nome já existe e tente novamente.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível salvar o status.')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <section className="mb-4 space-y-3 rounded-xl border border-slate-300 bg-white p-4 text-sm">
+    <section className="mb-3 ml-auto w-full max-w-md space-y-2 rounded-xl border border-slate-300 bg-white p-3 text-sm">
       <div className="flex justify-between text-campos-navy">
         <h2 className="font-bold">Opções de status</h2>
         <button onClick={onClose}>Fechar</button>
@@ -43,26 +41,25 @@ export default function StatusOptionsPanel({ options, onAdd, onToggle, onClose }
         event.preventDefault()
         if (label.trim() && !busy) void save()
       }}>
-        <input className="min-w-0 flex-1 rounded-lg border border-slate-300 p-2"
+        <input className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5"
           aria-label="Novo status" placeholder="Novo status" disabled={busy}
           value={label} onChange={event => setLabel(event.target.value)} />
         <button className="rounded-lg bg-campos-navy px-3 text-white disabled:opacity-50"
           disabled={busy || !label.trim()}>Adicionar</button>
       </form>
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      <label className="flex items-center gap-2 border-b border-slate-200 pb-2 font-semibold text-campos-navy">
-        <input type="checkbox" checked={all} disabled={busy || !named.length}
-          ref={input => { if (input) input.indeterminate = partial }}
-          onChange={event => void save(named.map(option => option.id), event.target.checked)} />
-        Selecionar todas
-      </label>
-      {named.map(option => (
-        <label key={option.id} className="flex items-center gap-2">
-          <input type="checkbox" checked={option.active} disabled={busy}
-            onChange={event => void save([option.id], event.target.checked)} />
-          {option.label}
-        </label>
-      ))}
+      <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-slate-200 pt-2">
+        {named.map(option => (
+          <li key={option.id} className="flex min-w-0 items-center gap-1">
+            <span className="min-w-0 break-words">{option.label}</span>
+            <button type="button" title="Remover situação" aria-label={`Remover ${option.label}`}
+              disabled={busy} onClick={() => void save(option)}
+              className="grid size-6 shrink-0 place-items-center rounded-full text-red-600 hover:bg-red-50 disabled:opacity-50">
+              <X size={15} strokeWidth={2.5} />
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

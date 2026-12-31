@@ -403,7 +403,7 @@ export default function EmployeeForm({
 
               >
 
-                Valor padrão mensal
+                Valor do vale transporte mensal
 
                 <span className="ml-1 text-xs font-normal text-slate-400">
 
