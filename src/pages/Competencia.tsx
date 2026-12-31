@@ -1,3 +1,6 @@
+import StatusField from '../components/StatusField'
+import CompetencyList from '../components/CompetencyList'
+import { useFeedback } from '../hooks/useFeedback'
 import { useEffect, useState } from 'react'
 
 import {
@@ -6,14 +9,15 @@ import {
 } from 'react-router'
 
 import {
-  Plus,
+  UserPlus,
+  Users,
+  LoaderCircle,
   Search,
-  Building2,
   AlertTriangle,
-  RotateCcw,
   Settings
 } from 'lucide-react'
 
+import CompanyCompetencyPanel from '../components/CompanyCompetencyPanel'
 import NewCompetencyModal from '../components/NewCompetencyModal'
 import MonthlyEntryRow from '../components/MonthlyEntryRow'
 import StatusOptionsPanel from '../components/StatusOptionsPanel'
@@ -28,10 +32,13 @@ import {
   addEmployeeToCompetency,
   listStatusOptions,
   createStatusOption,
-  setStatusOptionActive,
+  setStatusOptionsActive,
   getCompanyName
 } from '../services/competencyService'
 
+import { COMPANY_NAMES } from '../types/company'
+
+import type { CompanyId } from '../types/company'
 import type { Employee } from '../types/employee'
 
 import type {
@@ -49,347 +56,235 @@ import {
 
 import { formatBRL } from '../utils/money'
 
+import { useCurrentYear } from '../hooks/useCurrentYear'
+
+interface CompanyData {
+  companyName: string
+  competencies: Competency[]
+  employees: Employee[]
+}
+
 interface EntryData {
   competencyId: string
   entries: MonthlyEntry[]
 }
 
-export default function Competencia() {
+interface EntryError {
+  competencyId: string
+  message: string
+}
 
-  const [searchParams, setSearchParams] = useSearchParams()
+interface Feedback {
+  companyId: CompanyId
+  competencyId: string
+  message: string
+}
 
-  const [competencies, setCompetencies] = useState<Competency[]>([])
+const COMPANY_IDS: CompanyId[] = [1, 2]
 
-  const [employees, setEmployees] = useState<Employee[]>([])
+const EMPTY_COMPANIES: Record<CompanyId, CompanyData> = {
 
-  const [options, setOptions] = useState<StatusOption[]>([])
+  1: {
+    companyName: 'Orlando',
+    competencies: [],
+    employees: []
+  },
 
-  const [company, setCompany] = useState('')
+  2: {
+    companyName: 'Drug Store',
+    competencies: [],
+    employees: []
+  }
 
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
-  const [baseReload, setBaseReload] = useState(0)
+}
 
-  const [entryData, setEntryData] = useState<EntryData | null>(
-    null
-  )
+function errorMessage(
 
-  const [entryError, setEntryError] = useState<{
-    competencyId: string
-    message: string
-  } | null>(null)
+  error: unknown,
 
-  const [entryReload, setEntryReload] = useState(0)
+  fallback: string
 
-  const [search, setSearch] = useState('')
-  const [modalOpen, setModalOpen] = useState(false)
-  const [statusOpen, setStatusOpen] = useState(false)
+) {
 
-  const [outsideBusy, setOutsideBusy] = useState<string | null>(
-    null
-  )
+  return error instanceof Error
 
-  const [notice, setNotice] = useState('')
-  const [actionError, setActionError] = useState('')
+    ? error.message
 
-  /* Carregar os dados gerais */
+    : fallback
+
+}
+
+function normalizeSearch(value: string) {
+
+  return value
+
+    .normalize('NFD')
+
+    .replace(/[\u0300-\u036f]/g, '')
+
+    .toLocaleLowerCase('pt-BR')
+
+    .trim()
+
+}
+
+/*
+ * Carregar lançamentos por empresa
+ * e competência.
+ */
+
+function useCompanyEntries(
+
+  companyId: CompanyId,
+
+  competencyId: string
+
+) {
+
+  const [data, setData] =
+    useState<EntryData | null>(null)
+
+  const [error, setError] =
+    useState<EntryError | null>(null)
+
+  const [reload, setReload] =
+    useState(0)
 
   useEffect(() => {
 
-    let ativo = true
+    if (!competencyId) return
 
-    Promise.all([
+    let active = true
 
-      listCompetencies(),
-      listEmployees(),
-      listStatusOptions(),
-      getCompanyName()
+    listMonthlyEntries(
 
-    ])
-      .then(([
-        competenciesData,
-        employeesData,
-        optionsData,
-        companyData
-      ]) => {
+      competencyId,
 
-        if (!ativo) {
-          return
-        }
+      companyId
 
-        setCompetencies(competenciesData)
-        setEmployees(employeesData)
-        setOptions(optionsData)
-        setCompany(companyData)
+    )
 
-      })
-      .catch(error => {
+      .then(entries => {
 
-        if (ativo) {
+        if (!active) return
 
-          setLoadError(
-            error instanceof Error
-              ? error.message
-              : 'Erro ao carregar dados.'
+        if (
+
+          entries.some(entry =>
+
+            entry.company_id !== companyId ||
+
+            entry.competency_id !== competencyId
+
+          )
+
+        ) {
+
+          throw new Error(
+
+            'Foram retornados lançamentos de outra competência ou empresa.'
+
           )
 
         }
 
-      })
-      .finally(() => {
+        setData({
 
-        if (ativo) {
-          setLoading(false)
-        }
+          competencyId,
 
-      })
+          entries
 
-    return () => {
-      ativo = false
-    }
+        })
 
-  }, [baseReload])
-
-  const requestedId = searchParams.get('id')
-
-  const selected = competencies.find(
-    competency => competency.id === requestedId
-  ) ?? competencies[0]
-
-  const selectedId = selected?.id ?? ''
-
-  /* Carregar os lançamentos */
-
-  useEffect(() => {
-
-    if (!selectedId) {
-      return
-    }
-
-    let ativo = true
-
-    listMonthlyEntries(selectedId)
-      .then(data => {
-
-        if (ativo) {
-
-          setEntryData({
-            competencyId: selectedId,
-            entries: data
-          })
-
-          setEntryError(null)
-
-        }
+        setError(null)
 
       })
+
       .catch(error => {
 
-        if (ativo) {
+        if (!active) return
 
-          setEntryError({
-            competencyId: selectedId,
-            message: error instanceof Error
-              ? error.message
-              : 'Erro ao carregar lançamentos.'
-          })
+        setError({
 
-        }
+          competencyId,
+
+          message: errorMessage(
+
+            error,
+
+            'Erro ao carregar lançamentos.'
+
+          )
+
+        })
 
       })
 
     return () => {
-      ativo = false
+
+      active = false
+
     }
 
-  }, [selectedId, entryReload])
+  }, [companyId, competencyId, reload])
 
-  const entriesLoaded =
-    Boolean(selectedId) &&
-    entryData?.competencyId === selectedId
+  const currentError =
 
-  const currentEntryError =
-    entryError?.competencyId === selectedId
-      ? entryError.message
+    error?.competencyId === competencyId
+
+      ? error.message
+
       : ''
 
-  const entries = entriesLoaded
-    ? entryData.entries
-    : []
+  const loaded = Boolean(
 
-  const employeeMap = new Map(
-    employees.map(employee => [
-      employee.id,
-      employee
-    ])
+    competencyId &&
+
+    data?.competencyId === competencyId &&
+
+    !currentError
+
   )
 
-  const entryMap = new Map(
-    entries.map(entry => [
-      entry.employee_id,
-      entry
-    ])
-  )
+  const entries =
 
-  const activeEntries = entries
-    .filter(entry => !entry.removed)
-    .sort((a, b) => {
+    loaded && data
 
-      const nameA =
-        employeeMap.get(a.employee_id)?.name ?? ''
+      ? data.entries
 
-      const nameB =
-        employeeMap.get(b.employee_id)?.name ?? ''
+      : []
 
-      return nameA.localeCompare(nameB, 'pt-BR')
+  function updateEntries(
 
-    })
+    targetId: string,
 
-  const filteredEntries = activeEntries.filter(entry => {
+    updater: (
 
-    const name =
-      employeeMap.get(entry.employee_id)?.name ?? ''
+      previous: MonthlyEntry[]
 
-    return name
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLocaleLowerCase('pt-BR')
-      .includes(
-        search
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLocaleLowerCase('pt-BR')
-          .trim()
-      )
+    ) => MonthlyEntry[]
 
-  })
-
-  const total = calculateTotal(entries)
-
-  const blankCount = activeEntries.filter(
-    entry => entry.amount === null
-  ).length
-
-  const differentCount = activeEntries.filter(entry => {
-
-    const employee = employeeMap.get(entry.employee_id)
-
-    return employee
-      ? hasAmountDifference(
-          entry.amount,
-          employee.default_amount
-        )
-      : false
-
-  }).length
-
-  const reviewCount = employees.filter(
-    employee =>
-      employee.active &&
-      employee.receives_vt &&
-      (
-        employee.needs_default_review ||
-        employee.default_amount === null
-      )
-  ).length
-
-  const outsideEmployees = employees
-    .filter(employee => {
-
-      const entry = entryMap.get(employee.id)
-
-      if (entry) {
-        return entry.removed
-      }
-
-      return (
-        employee.active &&
-        employee.receives_vt
-      )
-
-    })
-    .sort((a, b) =>
-      a.name.localeCompare(b.name, 'pt-BR')
-    )
-
-  /* Selecionar uma competência */
-
-  function changeCompetency(id: string) {
-
-    setEntryData(null)
-    setEntryError(null)
-    setSearch('')
-    setNotice('')
-    setActionError('')
-
-    setSearchParams({
-      id
-    })
-
-  }
-
-  /* Criar uma competência */
-
-  async function handleCreate(
-    month: number,
-    year: number,
-    sourceId: string | null
   ) {
 
-    const created = await createCompetency(
-      month,
-      year,
-      sourceId
-    )
-
-    setCompetencies(previous =>
-      [...previous, created].sort(
-        (a, b) =>
-          b.year - a.year ||
-          b.month - a.month
-      )
-    )
-
-    changeCompetency(created.id)
-
-    setNotice('Competência criada com sucesso.')
-
-  }
-
-  /* Atualizar somente o lançamento mensal */
-
-  async function handleUpdate(
-    entry: MonthlyEntry,
-    patch: MonthlyEntryPatch
-  ) {
-
-    const updated = await updateMonthlyEntry(
-      entry.id,
-      patch
-    )
-
-    setEntryData(previous => {
+    setData(previous => {
 
       if (
+
         !previous ||
-        previous.competencyId !== entry.competency_id
+
+        previous.competencyId !== targetId
+
       ) {
+
         return previous
+
       }
 
       return {
 
         ...previous,
 
-        entries: previous.entries.map(item =>
-          item.id === updated.id
-            ? {
-                ...item,
-                ...patch,
-                updated_at: updated.updated_at
-              }
-            : item
-        )
+        entries: updater(previous.entries)
 
       }
 
@@ -397,127 +292,881 @@ export default function Competencia() {
 
   }
 
-  /* Restaurar ou incluir um funcionário */
+  function clear() {
 
-  async function includeEmployee(employee: Employee) {
+    setData(null)
 
-    const competencyId = selectedId
-
-    if (!competencyId) {
-      return
-    }
-
-    const existingEntry = entryMap.get(employee.id)
-
-    setOutsideBusy(employee.id)
-    setActionError('')
-    setNotice('')
-
-    try {
-
-      if (existingEntry?.removed) {
-
-        await handleUpdate(
-          existingEntry,
-          { removed: false }
-        )
-
-        setNotice('Funcionário restaurado neste mês.')
-
-      } else {
-
-        const created = await addEmployeeToCompetency(
-          competencyId,
-          employee
-        )
-
-        setEntryData(previous => {
-
-          if (
-            !previous ||
-            previous.competencyId !== competencyId
-          ) {
-            return previous
-          }
-
-          return {
-
-            ...previous,
-
-            entries: [
-              ...previous.entries,
-              created
-            ]
-
-          }
-
-        })
-
-        setNotice('Funcionário incluído neste mês.')
-
-      }
-
-    } catch (error) {
-
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'Erro ao incluir funcionário.'
-      )
-
-    } finally {
-
-      setOutsideBusy(null)
-
-    }
+    setError(null)
 
   }
 
-  /* Situações personalizadas */
+  function retry() {
 
-  async function addStatus(label: string) {
+    clear()
 
-    const nextOrder =
-      Math.max(
-        0,
-        ...options.map(option => option.sort_order)
-      ) + 1
+    setReload(
+
+      previous => previous + 1
+
+    )
+
+  }
+
+  return {
+
+    entries,
+
+    loaded,
+
+    error: currentError,
+
+    loading: Boolean(
+
+      competencyId &&
+
+      !loaded &&
+
+      !currentError
+
+    ),
+
+    updateEntries,
+
+    clear,
+
+    retry
+
+  }
+
+}
+
+export default function Competencia() {
+
+  const [searchParams, setSearchParams] =
+    useSearchParams()
+
+  /*
+   * Ano vigente.
+   */
+
+  const currentYear =
+    useCurrentYear()
+
+  const [companies, setCompanies] =
+
+    useState<Record<CompanyId, CompanyData>>(
+
+      EMPTY_COMPANIES
+
+    )
+
+  const [selectedIds, setSelectedIds] =
+
+    useState<Record<CompanyId, string>>({
+
+      1: '',
+
+      2: ''
+
+    })
+
+  const [options, setOptions] =
+    useState<StatusOption[]>([])
+
+  const [loading, setLoading] =
+    useState(true)
+
+  const [loadError, setLoadError] =
+    useState('')
+
+  const [baseReload, setBaseReload] =
+    useState(0)
+
+  const [search, setSearch] =
+    useState('')
+
+  const [modalCompanyId, setModalCompanyId] =
+    useState<CompanyId | null>(null)
+
+  const [statusOpen, setStatusOpen] =
+    useState(false)
+
+  const [draftStatuses, setDraftStatuses] = useState<Record<string, string>>({})
+  const [outsideBusy, setOutsideBusy] =
+    useState<string | null>(null)
+
+  const { feedback, notify } = useFeedback()
+  const [pending, setPending] = useState(0)
+
+  const [actionErrorData, setActionErrorData] =
+    useState<Feedback | null>(null)
+
+  /*
+   * Carregar dados das empresas.
+   */
+
+  useEffect(() => {
+
+    let active = true
+
+    async function loadCompany(
+
+      companyId: CompanyId
+
+    ): Promise<CompanyData> {
+
+      const [
+
+        competencies,
+
+        employees,
+
+        companyName
+
+      ] = await Promise.all([
+
+        listCompetencies(companyId),
+
+        listEmployees(companyId),
+
+        getCompanyName(companyId)
+
+      ])
+
+      if (
+
+        competencies.some(
+
+          competency =>
+
+            competency.company_id !== companyId
+
+        ) ||
+
+        employees.some(
+
+          employee =>
+
+            employee.company_id !== companyId
+
+        )
+
+      ) {
+
+        throw new Error(
+
+          'Foram retornados cadastros de outra empresa.'
+
+        )
+
+      }
+
+      return {
+
+        competencies,
+
+        employees,
+
+        companyName
+
+      }
+
+    }
+
+    Promise.all([
+
+      loadCompany(1),
+
+      loadCompany(2),
+
+      listStatusOptions()
+
+    ])
+
+      .then(([orlando, drugStore, statusOptions]) => {
+
+        if (!active) return
+
+        setCompanies({
+
+          1: orlando,
+
+          2: drugStore
+
+        })
+
+        setOptions(statusOptions)
+
+      })
+
+      .catch(error => {
+
+        if (!active) return
+
+        setLoadError(
+
+          errorMessage(
+
+            error,
+
+            'Erro ao carregar dados.'
+
+          )
+
+        )
+
+      })
+
+      .finally(() => {
+
+        if (active) {
+
+          setLoading(false)
+
+        }
+
+      })
+
+    return () => {
+
+      active = false
+
+    }
+
+  }, [baseReload])
+
+  /*
+   * Identificar a empresa e competência
+   * solicitadas pela URL.
+   */
+
+  const requestedId =
+    searchParams.get('id')
+
+  const requestedCompany =
+    searchParams.get('empresa')
+
+  const historyYear = Number(searchParams.get('ano'))
+  const displayYear = requestedId && companies[requestedCompany === '2' ? 2 : 1].competencies.some(
+    item => item.id === requestedId && item.year === historyYear
+  ) ? historyYear : currentYear
+
+  const visibleCompetencies = {
+    1: companies[1].competencies.filter(item => item.year === displayYear),
+    2: companies[2].competencies.filter(item => item.year === displayYear)
+  }
+
+  const activeCompanyId: CompanyId =
+
+    requestedCompany === '2'
+
+      ? 2
+
+      : requestedCompany === '1'
+
+        ? 1
+
+        : companies[2].competencies.some(
+
+            competency => competency.id === requestedId
+
+          )
+
+          ? 2
+
+          : 1
+
+  // A consulta já ordena por ano e mês decrescentes, por empresa.
+  function getSelectedCompetency(
+
+    companyId: CompanyId
+
+  ) {
+
+    const list = visibleCompetencies[companyId]
+
+    const fromUrl =
+
+      activeCompanyId === companyId
+
+        ? list.find(
+
+            competency => competency.id === requestedId
+
+          )
+
+        : undefined
+
+    return (
+
+      fromUrl ??
+
+      list.find(
+
+        competency =>
+
+          competency.id === selectedIds[companyId]
+
+      )
+
+    )
+
+  }
+
+  const selections = {
+
+    1: getSelectedCompetency(1),
+
+    2: getSelectedCompetency(2)
+
+  }
+
+  const orlandoId =
+    selections[1]?.id ?? ''
+
+  const drugStoreId =
+    selections[2]?.id ?? ''
+
+  const orlandoEntries =
+    useCompanyEntries(1, orlandoId)
+
+  const drugStoreEntries =
+    useCompanyEntries(2, drugStoreId)
+
+  const entriesByCompany = {
+
+    1: orlandoEntries,
+
+    2: drugStoreEntries
+
+  }
+
+  const selected =
+    selections[activeCompanyId]
+
+  const selectedId =
+    selected?.id ?? ''
+
+  const employees =
+    companies[activeCompanyId].employees
+
+  const activeEntryData =
+    entriesByCompany[activeCompanyId]
+
+  const entries =
+    activeEntryData.entries
+
+  const entriesLoaded =
+    activeEntryData.loaded
+
+  const currentEntryError =
+    activeEntryData.error
+
+  const actionError =
+
+    actionErrorData?.companyId === activeCompanyId &&
+
+    actionErrorData.competencyId === selectedId
+
+      ? actionErrorData.message
+
+      : ''
+
+  const employeeMap = new Map(
+
+    employees.map(employee => [
+
+      employee.id,
+
+      employee
+
+    ])
+
+  )
+
+  const entryMap = new Map(
+
+    entries.map(entry => [
+
+      entry.employee_id,
+
+      entry
+
+    ])
+
+  )
+
+  const activeEntries = entries
+
+    .filter(entry => !entry.removed)
+
+    .sort((a, b) => {
+
+      const nameA =
+
+        employeeMap.get(a.employee_id)?.name ?? ''
+
+      const nameB =
+
+        employeeMap.get(b.employee_id)?.name ?? ''
+
+      return nameA.localeCompare(
+
+        nameB,
+
+        'pt-BR'
+
+      )
+
+    })
+
+  const roster = selected?.from_previous_month
+    ? employees.filter(employee => entryMap.has(employee.id))
+    : employees
+  const visibleEmployees = roster
+    .filter(employee => normalizeSearch(employee.name).includes(normalizeSearch(search)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
+
+  const blankCount = activeEntries.filter(
+
+    entry => entry.amount === null
+
+  ).length
+
+  const differentCount = activeEntries.filter(entry => {
+
+    const employee =
+      employeeMap.get(entry.employee_id)
+
+    return employee
+
+      ? hasAmountDifference(
+
+          entry.amount,
+
+          employee.default_amount
+
+        )
+
+      : false
+
+  }).length
+
+  /*
+   * Somente funcionários marcados
+   * para revisão interna.
+   */
+
+  const reviewCount = employees.filter(
+
+    employee =>
+
+      employee.active &&
+
+      employee.receives_vt &&
+
+      employee.needs_default_review
+
+  ).length
+
+  /*
+   * Alterar competência selecionada.
+   */
+
+  function changeCompetency(
+
+    companyId: CompanyId,
+
+    id: string,
+
+    year = displayYear
+
+  ) {
+
+    const currentId =
+
+      selections[companyId]?.id ?? ''
+
+    if (
+
+      companyId === activeCompanyId &&
+
+      id === currentId &&
+
+      year === displayYear
+
+    ) {
+
+      return
+
+    }
+
+    if (id !== currentId) {
+
+      entriesByCompany[companyId].clear()
+
+    }
+
+    setSelectedIds({
+
+      1: orlandoId,
+
+      2: drugStoreId,
+
+      [companyId]: id
+
+    })
+
+    setSearch('')
+
+
+    setActionErrorData(null)
+
+    const params: Record<string, string> = {
+
+      empresa: String(companyId)
+
+    }
+
+    if (id) {
+
+      params.id = id
+
+    }
+
+    if (id && year !== currentYear) {
+
+      params.ano = String(year)
+
+    }
+
+    setSearchParams(params)
+
+  }
+
+  /*
+   * Alternar empresa.
+   */
+
+  function activateCompany(
+
+    companyId: CompanyId
+
+  ) {
+
+    if (companyId === activeCompanyId) {
+
+      return
+
+    }
+
+    changeCompetency(
+
+      companyId,
+
+      selections[companyId]?.id ?? ''
+
+    )
+
+  }
+
+  function openCreate(
+
+    companyId: CompanyId
+
+  ) {
+
+    activateCompany(companyId)
+
+    setModalCompanyId(companyId)
+
+  }
+
+  /*
+   * Criar uma competência.
+   */
+
+  async function handleCreate(
+
+    companyId: CompanyId,
+
+    month: number,
+
+    year: number,
+
+    sourceId: string | null
+
+  ) {
+
+    if (
+
+      sourceId &&
+
+      !companies[companyId].competencies.some(
+
+        competency => competency.id === sourceId
+
+      )
+
+    ) {
+
+      throw new Error(
+
+        'A competência de origem deve pertencer à mesma empresa.'
+
+      )
+
+    }
+
+    const created = await createCompetency(
+
+      month,
+
+      year,
+
+      sourceId,
+
+      companyId
+
+    )
+
+    setCompanies(previous => ({
+
+      ...previous,
+
+      [companyId]: {
+
+        ...previous[companyId],
+
+        competencies: [
+
+          ...previous[companyId].competencies,
+
+          created
+
+        ].sort((a, b) =>
+
+          b.year - a.year ||
+
+          b.month - a.month
+
+        )
+
+      }
+
+    }))
+
+    if (sourceId || created.year === currentYear || created.year === displayYear) {
+      changeCompetency(companyId, created.id, created.year)
+    }
+
+    notify({ message: 'Competência criada com sucesso.' })
+
+  }
+
+  /*
+   * Atualizar lançamento mensal.
+   */
+
+  async function handleUpdate(
+
+    entry: MonthlyEntry,
+
+    patch: MonthlyEntryPatch
+
+  ) {
+
+    setPending(count => count + 1)
+    try {
+      const updated = await updateMonthlyEntry(
+
+        entry.id,
+
+        patch,
+
+        entry.company_id
+
+      )
+
+      entriesByCompany[entry.company_id].updateEntries(
+
+        entry.competency_id,
+
+        previous => previous.map(item =>
+
+          item.id === updated.id
+
+            ? {
+
+                ...item,
+
+                ...patch,
+
+                updated_at: updated.updated_at
+
+              }
+
+            : item
+
+        )
+
+      )
+
+    } finally {
+      setPending(count => count - 1)
+    }
+  }
+
+  /*
+   * Restaurar ou incluir funcionário.
+   */
+
+  const candidates = roster.filter(employee => {
+    const entry = entryMap.get(employee.id)
+    return employee.company_id === activeCompanyId && (!entry || entry.removed)
+  })
+
+  async function addToList(employee: Employee) {
+    const companyId = activeCompanyId
+    const competencyId = selectedId
+    const existingEntry = entryMap.get(employee.id)
+    if (existingEntry && !existingEntry.removed) return
+    const status = (draftStatuses[`${competencyId}:${employee.id}`] ?? existingEntry?.status) || null
+    if (existingEntry?.removed) {
+
+      await handleUpdate(
+
+        existingEntry,
+
+        {
+
+          removed: false, status
+
+        }
+
+      )
+
+    } else {
+
+      const created = await addEmployeeToCompetency(
+
+        competencyId,
+
+        employee,
+
+        companyId,
+        status
+
+      )
+
+      entriesByCompany[companyId].updateEntries(
+
+        competencyId,
+
+        previous => previous.some(
+
+          item => item.id === created.id
+
+        )
+
+          ? previous
+
+          : [
+
+              ...previous,
+
+              created
+
+            ]
+
+      )
+
+    }
+    setDraftStatuses(previous => {
+      const next = { ...previous }
+      delete next[`${competencyId}:${employee.id}`]
+      return next
+    })
+
+  }
+
+  async function includeEmployees(person?: Employee) {
+    const queue = person ? [person] : candidates
+    if (!selectedId || !entriesLoaded || outsideBusy !== null || !queue.length) return
+    setOutsideBusy(person?.id ?? 'all')
+    setActionErrorData(null)
+    let failed = 0
+    try {
+      for (let i = 0; i < queue.length; i += 5) {
+        const results = await Promise.allSettled(queue.slice(i, i + 5).map(addToList))
+        failed += results.filter(result => result.status === 'rejected').length
+      }
+      if (failed) {
+        setActionErrorData({
+          companyId: activeCompanyId,
+          competencyId: selectedId,
+          message: `Não foi possível adicionar ${failed} de ${queue.length}. Tente novamente para incluir quem faltou.`
+        })
+      }
+    } finally {
+      setOutsideBusy(null)
+    }
+  }
+
+  /*
+   * Cadastro de situações.
+   */
+
+  async function addStatus(
+
+    label: string
+
+  ) {
+
+    const nextOrder = Math.max(
+
+      0,
+
+      ...options.map(option => option.sort_order)
+
+    ) + 1
 
     const created = await createStatusOption(
+
       label,
+
       nextOrder
+
     )
 
     setOptions(previous => [
+
       ...previous,
+
       created
+
     ])
 
   }
 
-  async function toggleStatus(option: StatusOption) {
-
-    const updated = await setStatusOptionActive(
-      option.id,
-      !option.active
-    )
-
-    setOptions(previous =>
-      previous.map(item =>
-        item.id === updated.id
-          ? updated
-          : item
-      )
-    )
-
+  async function toggleStatus(ids: string[], active: boolean) {
+    const updated = await setStatusOptionsActive(ids, active)
+    const byId = new Map(updated.map(option => [option.id, option]))
+    setOptions(previous => previous.map(item => byId.get(item.id) ?? item))
   }
+
+  /*
+   * Carregamento inicial.
+   */
 
   if (loading) {
 
     return (
 
       <div className="py-10 text-center text-slate-500">
+
         Carregando competências...
+
       </div>
 
     )
@@ -530,25 +1179,32 @@ export default function Competencia() {
 
       <div className="rounded-xl border bg-white p-5">
 
-        <p
-          role="alert"
-          className="text-sm text-red-700"
-        >
+        <p role="alert" className="text-sm text-red-700">
+
           {loadError}
+
         </p>
 
         <button
+
           type="button"
+
           onClick={() => {
 
             setLoadError('')
+
             setLoading(true)
+
             setBaseReload(previous => previous + 1)
 
           }}
+
           className="mt-3 rounded-full bg-campos-navy px-4 py-2 text-sm text-white"
+
         >
+
           Tentar novamente
+
         </button>
 
       </div>
@@ -561,118 +1217,160 @@ export default function Competencia() {
 
     <section>
 
-      {/* Painel principal */}
+      {/* Ano atual */}
 
-      <div className="mb-3 rounded-xl bg-campos-navy p-5 text-white">
+      <p className="mb-2 text-sm font-medium text-slate-500">
 
-        <div className="flex flex-col gap-4 sm:flex-row sm:justify-between">
+        {displayYear === currentYear ? 'Ano vigente' : 'Ano consultado'}: {displayYear}
 
-          <div className="min-w-0">
+      </p>
 
-            <label
-              htmlFor="competency-select"
-              className="mb-2 block text-xs font-semibold tracking-wide text-slate-300"
-            >
-              COMPETÊNCIA
-            </label>
+      {/* Painéis das empresas */}
 
-            <select
-              id="competency-select"
-              value={selectedId}
-              onChange={event =>
-                changeCompetency(event.target.value)
+      <div className="mb-3 space-y-2">
+
+        {COMPANY_IDS.map(companyId => {
+
+          const company =
+            companies[companyId]
+
+          const companyEntries =
+            entriesByCompany[companyId]
+
+          return (
+
+            <CompanyCompetencyPanel
+
+              key={companyId}
+
+              companyId={companyId}
+
+              companyName={company.companyName}
+
+              competencies={visibleCompetencies[companyId]}
+
+              selectedId={
+                selections[companyId]?.id ?? ''
               }
-              disabled={competencies.length === 0}
-              className="max-w-full rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-base font-bold text-white sm:min-w-64"
-            >
 
-              {competencies.length === 0 && (
+              total={
 
-                <option
-                  value=""
-                  className="text-campos-navy"
-                >
-                  Nenhuma competência
-                </option>
+                calculateTotal(
 
-              )}
+                  companyEntries.entries.filter(
 
-              {competencies.map(competency => (
+                    entry => !entry.removed
 
-                <option
-                  key={competency.id}
-                  value={competency.id}
-                  className="text-campos-navy"
-                >
-                  {competencyLabel(competency)}
-                </option>
+                  )
 
-              ))}
+                )
 
-            </select>
+              }
 
-            <p className="mt-2 flex items-center gap-2 text-sm text-slate-200">
+              count={
 
-              <Building2 size={16} className="shrink-0" />
+                companyEntries.entries.filter(
 
-              {company}
+                  entry => !entry.removed
 
-            </p>
+                ).length
 
-          </div>
+              }
 
-          <div className="sm:text-right">
+              active={
+                activeCompanyId === companyId
+              }
 
-            <p className="text-xs font-semibold tracking-wide text-slate-300">
-              TOTAL DO MÊS
-            </p>
+              loading={
+                companyEntries.loading
+              }
 
-            <p className="mt-1 break-words text-3xl font-bold sm:text-4xl">
+              error={
+                Boolean(companyEntries.error)
+              }
 
-              {selected && !entriesLoaded
-                ? '—'
-                : formatBRL(total)}
+              onSelect={id =>
 
-            </p>
+                changeCompetency(companyId, id)
 
-            <p className="mt-1 text-sm text-slate-300">
+              }
 
-              {selected && !entriesLoaded
-                ? 'Carregando...'
-                : `${activeEntries.length} pessoas`}
+              onActivate={() =>
 
-            </p>
+                activateCompany(companyId)
 
-          </div>
+              }
 
-        </div>
+              onCreate={() =>
 
-        <div className="mt-4 flex justify-end">
+                openCreate(companyId)
 
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="flex items-center justify-center gap-2 rounded-full border border-white/40 px-5 py-2.5 text-sm font-semibold hover:bg-white/10"
-          >
-            <Plus size={18} />
+              }
 
-            Nova competência
+            />
 
-          </button>
+          )
 
-        </div>
+        })}
 
       </div>
 
-      {/* Aviso de revisão */}
+      {feedback}
+      {selected && <>
+      {/* Empresa selecionada */}
+
+      <div className="mb-3">
+
+        <div className="flex items-center gap-2">
+
+          <span
+
+            aria-hidden="true"
+
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+
+              activeCompanyId === 2
+
+                ? 'bg-[#c5a15c]'
+
+                : 'bg-[#1c3749]'
+
+            }`}
+
+          />
+
+          <h2 className="text-base font-semibold text-campos-navy">
+
+            Lançamentos — {COMPANY_NAMES[activeCompanyId]}
+
+          </h2>
+
+        </div>
+
+        {selected && (
+
+          <p className="mt-1 text-xs text-slate-600">
+
+            {competencyLabel(selected)}
+
+          </p>
+
+        )}
+
+      </div>
+
+      {/* Avisos de revisão da importação */}
 
       {reviewCount > 0 && (
 
         <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-[#faf2e1] p-4 text-sm text-amber-900 sm:flex-row sm:items-center">
 
           <AlertTriangle
+
             size={18}
+
             className="shrink-0"
+
           />
 
           <p className="flex-1 leading-6">
@@ -683,10 +1381,15 @@ export default function Competencia() {
           </p>
 
           <Link
-            to="/funcionarios"
+
+            to={`/funcionarios?empresa=${activeCompanyId}`}
+
             className="shrink-0 rounded-full bg-amber-800 px-4 py-2 text-center text-sm font-semibold text-white"
+
           >
-            Conferir no cadastro
+
+            Abrir cadastro
+
           </Link>
 
         </div>
@@ -695,57 +1398,74 @@ export default function Competencia() {
 
       {/* Mensagens */}
 
-      {notice && (
 
-        <p
-          role="status"
-          className="mb-3 rounded-lg bg-green-50 p-3 text-sm text-green-700"
-        >
-          {notice}
-        </p>
-
-      )}
 
       {actionError && (
 
         <p
+
           role="alert"
+
           className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"
+
         >
+
           {actionError}
+
         </p>
 
       )}
 
-      {/* Busca e configuração */}
+      {/* Busca */}
 
       <div className="mb-3 flex flex-col gap-2 sm:flex-row">
 
         <div className="flex min-w-0 flex-1 items-center rounded-full border border-slate-300 bg-white px-3">
 
           <Search
+
             size={18}
+
             className="shrink-0 text-slate-500"
+
           />
 
           <input
+
             type="search"
+
             value={search}
+
             onChange={event =>
+
               setSearch(event.target.value)
+
             }
+
             placeholder="Buscar pessoa..."
-            aria-label="Buscar pessoa neste mês"
-            className="min-w-0 w-full bg-transparent px-3 py-3 text-sm outline-none"
+
+            aria-label={`Buscar pessoa de ${COMPANY_NAMES[activeCompanyId]} neste mês`}
+
+            className="min-w-0 w-full bg-transparent px-3 py-[9px] text-sm outline-none"
+
           />
 
         </div>
 
         <button
+
           type="button"
-          onClick={() => setStatusOpen(previous => !previous)}
-          className="flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-3 text-sm"
+
+          onClick={() =>
+
+            setStatusOpen(previous => !previous)
+
+          }
+
+          className="flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-[9px] text-sm"
+
         >
+
           <Settings size={16} />
 
           Situações
@@ -757,10 +1477,15 @@ export default function Competencia() {
       {statusOpen && (
 
         <StatusOptionsPanel
+
           options={options}
+
           onAdd={addStatus}
+
           onToggle={toggleStatus}
+
           onClose={() => setStatusOpen(false)}
+
         />
 
       )}
@@ -768,14 +1493,23 @@ export default function Competencia() {
       {/* Avisos mensais */}
 
       {entriesLoaded &&
-        (blankCount > 0 || differentCount > 0) && (
+
+        (
+
+          blankCount > 0 ||
+
+          differentCount > 0
+
+        ) && (
 
           <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
 
             {blankCount > 0 && (
 
               <p>
+
                 {blankCount} lançamento(s) com valor em branco.
+
               </p>
 
             )}
@@ -783,8 +1517,10 @@ export default function Competencia() {
             {differentCount > 0 && (
 
               <p>
-                {differentCount} lançamento(s) com diferença de pelo
-                menos 30% em relação ao valor padrão.
+
+                {differentCount} lançamento(s) com diferença de pelo menos
+                30% em relação ao valor padrão.
+
               </p>
 
             )}
@@ -795,33 +1531,45 @@ export default function Competencia() {
 
         )}
 
-      {/* Cabeçalho da lista */}
+      {/* Cabeçalho */}
 
-      <div className="mb-2 hidden grid-cols-[minmax(0,1fr)_160px_180px_40px] gap-3 px-4 text-xs font-semibold text-slate-500 md:grid">
+      <div className="mb-1 flex items-center justify-end md:grid-cols-[minmax(0,1fr)_132px_160px_40px] gap-3 px-4 text-xs font-semibold text-slate-500 md:grid">
 
-        <span>FUNCIONÁRIO</span>
-        <span>VALOR DO MÊS</span>
-        <span>SITUAÇÃO</span>
-        <span className="sr-only">Ações</span>
+        <span className="hidden md:block">FUNCIONÁRIO</span>
+
+        <span className="hidden text-center md:block">VALOR DO MÊS</span>
+
+        <span className="hidden text-center md:block">SITUAÇÃO</span>
+
+        <button type="button" onClick={() => void includeEmployees()}
+          disabled={!entriesLoaded || !candidates.length || outsideBusy !== null || pending > 0}
+          title={`Adicionar todos da lista (${candidates.length})`}
+          aria-label="Adicionar todos da lista"
+          className="flex h-9 items-center justify-center gap-1 rounded-full bg-campos-navy px-3 text-white hover:bg-slate-700 disabled:opacity-40 md:w-10 md:px-0">
+          {outsideBusy === 'all' ? <LoaderCircle size={17} className="animate-spin" /> : (
+            <span className="relative"><Users size={17} /><span className="absolute -right-1.5 -top-1 text-xs leading-none">+</span></span>
+          )}
+          <span className="ml-2 md:hidden">Adicionar todos</span>
+        </button>
 
       </div>
 
+      {/* Lista de funcionários */}
+
       <div className="overflow-hidden rounded-xl border border-slate-300 bg-white">
 
-        {!selected && (
 
-          <p className="p-8 text-center text-sm text-slate-500">
-            Nenhuma competência criada.
-          </p>
-
-        )}
 
         {selected &&
+
           !entriesLoaded &&
+
           !currentEntryError && (
 
-            <p className="p-8 text-center text-sm text-slate-500">
+            <p className="p-5 text-center text-sm text-slate-500">
+
               Carregando lançamentos...
+
             </p>
 
           )}
@@ -831,199 +1579,133 @@ export default function Competencia() {
           <div className="p-5 text-center">
 
             <p role="alert" className="text-sm text-red-700">
+
               {currentEntryError}
+
             </p>
 
             <button
+
               type="button"
-              onClick={() => {
 
-                setEntryData(null)
-                setEntryError(null)
+              onClick={activeEntryData.retry}
 
-                setEntryReload(previous => previous + 1)
-
-              }}
               className="mt-3 rounded-full bg-campos-navy px-4 py-2 text-sm text-white"
+
             >
+
               Tentar novamente
+
             </button>
 
           </div>
 
         )}
 
-        {entriesLoaded &&
-          !currentEntryError &&
-          filteredEntries.length === 0 && (
-
-            <p className="p-8 text-center text-sm text-slate-500">
-
-              {activeEntries.length === 0
-                ? 'Nenhum funcionário incluído neste mês.'
-                : 'Nenhum funcionário encontrado.'}
-
-            </p>
-
-          )}
-
-        {entriesLoaded && !currentEntryError && (
-
-          <ul className="divide-y divide-slate-200">
-
-            {filteredEntries.map(entry => {
-
-              const employee = employeeMap.get(
-                entry.employee_id
-              )
-
-              if (!employee) {
-
-                return (
-
-                  <li
-                    key={entry.id}
-                    className="p-4 text-sm text-red-700"
-                  >
-                    Cadastro do funcionário não localizado.
-                    Atualize a página.
-                  </li>
-
-                )
-
-              }
-
-              return (
-
-                <MonthlyEntryRow
-                  key={entry.id}
-                  entry={entry}
-                  employee={employee}
-                  options={options}
-                  onUpdate={patch =>
-                    handleUpdate(entry, patch)
-                  }
-                />
-
-              )
-
-            })}
-
-          </ul>
-
+        {entriesLoaded && visibleEmployees.length === 0 && (
+          <p className="p-5 text-center text-sm text-slate-500">
+            {roster.length ? 'Nenhum funcionário encontrado.' : selected?.from_previous_month
+              ? 'O mês de origem não tinha funcionários incluídos.'
+              : 'Nenhum funcionário cadastrado nesta unidade.'}
+          </p>
         )}
-
+        {entriesLoaded && (
+          <ul className="divide-y divide-slate-200">
+            {visibleEmployees.map(employee => {
+              const entry = entryMap.get(employee.id)
+              if (entry && !entry.removed) {
+                return (
+                  <MonthlyEntryRow key={entry.id} entry={entry} employee={employee}
+                    options={options} onUpdate={patch => handleUpdate(entry, patch)} />
+                )
+              }
+              const amount = entry ? entry.amount : employee.default_amount
+              const key = `${selectedId}:${employee.id}`
+              const status = draftStatuses[key] ?? entry?.status ?? ''
+              const updateDraft = (value: string) =>
+                setDraftStatuses(previous => ({ ...previous, [key]: value }))
+              return (
+                <li key={employee.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-4 py-3 text-sm md:grid-cols-[minmax(0,1fr)_132px_160px_40px] md:gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-semibold">{employee.name}</p>
+                    {(!employee.active || !employee.receives_vt) && (
+                      <p className="text-xs text-amber-800">
+                        {[!employee.active && 'Inativo', !employee.receives_vt && 'Não recebe VT'].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  <span className="col-start-1 md:col-start-2 md:text-center">{amount === null ? 'Sem valor' : formatBRL(amount)}</span>
+                  <div className="col-start-1 min-w-0 md:col-start-3">
+                    <StatusField key={key} name={employee.name} value={status} options={options}
+                      disabled={outsideBusy === employee.id || outsideBusy === 'all'}
+                      onDraft={updateDraft} onCommit={updateDraft} />
+                  </div>
+                  <button type="button" disabled={outsideBusy !== null}
+                    onClick={() => void includeEmployees(employee)}
+                    aria-label={`Adicionar ${employee.name} à lista`}
+                    title="Adicionar à lista"
+                    className="col-start-2 flex size-10 items-center justify-center justify-self-end rounded-full text-campos-navy hover:bg-green-50 hover:text-green-700 disabled:opacity-50 md:col-start-4">
+                    {outsideBusy === employee.id
+                      ? <LoaderCircle size={18} className="animate-spin" />
+                      : <UserPlus size={18} />}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </div>
-
       {selected && entriesLoaded && (
-
-        <p className="mt-3 text-xs leading-5 text-slate-500">
-
-          Editar valor ou situação aqui muda somente
-          {' '}
-          {competencyLabel(selected)}.
-          Marcar férias, atestado ou afastamento não altera
-          o valor automaticamente.
-
-        </p>
-
+        <>
+          <p className="mt-3 text-xs text-slate-500">
+            As alterações são salvas neste mês. Use Salvar Excel para baixar a lista.
+          </p>
+          <CompetencyList key={selected.id} competency={selected} entries={activeEntries}
+            employees={employeeMap} busy={outsideBusy !== null || pending > 0}
+            onRemove={entry => handleUpdate(entry, { removed: true })} />
+        </>
       )}
 
-      {/* Fora do mês */}
+      </>}
 
-      {selected &&
-        entriesLoaded &&
-        outsideEmployees.length > 0 && (
+      {/* Modal de nova competência */}
 
-          <section className="mt-7">
-
-            <h2 className="text-lg font-semibold text-campos-navy">
-
-              Fora deste mês ({outsideEmployees.length})
-
-            </h2>
-
-            <p className="mb-3 mt-1 text-sm text-slate-500">
-
-              Funcionários removidos ou que ainda não foram
-              incluídos neste mês.
-
-            </p>
-
-            <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-300 bg-white">
-
-              {outsideEmployees.map(employee => {
-
-                const entry = entryMap.get(employee.id)
-
-                return (
-
-                  <li
-                    key={employee.id}
-                    className="flex items-center justify-between gap-3 p-4"
-                  >
-
-                    <div className="min-w-0 flex-1">
-
-                      <p className="break-words text-sm font-semibold">
-                        {employee.name}
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-500">
-
-                        {entry?.removed
-                          ? 'Tirado deste mês'
-                          : 'Ainda não incluído'}
-
-                        {entry?.removed &&
-                          entry.amount !== null &&
-                          ` · estava com ${formatBRL(entry.amount)}`}
-
-                      </p>
-
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void includeEmployee(employee)
-                      }
-                      disabled={outsideBusy !== null}
-                      className="flex shrink-0 items-center gap-1.5 rounded-full border border-slate-300 px-3 py-2 text-xs font-medium text-campos-navy"
-                    >
-
-                      {entry?.removed
-                        ? <RotateCcw size={15} />
-                        : <Plus size={15} />}
-
-                      {outsideBusy === employee.id
-                        ? 'Aguarde...'
-                        : entry?.removed
-                          ? 'Restaurar'
-                          : 'Incluir'}
-
-                    </button>
-
-                  </li>
-
-                )
-
-              })}
-
-            </ul>
-
-          </section>
-
-        )}
-
-      {/* Modal */}
-
-      {modalOpen && (
+      {modalCompanyId !== null && (
 
         <NewCompetencyModal
-          competencies={competencies}
-          onCreate={handleCreate}
-          onClose={() => setModalOpen(false)}
+
+          key={modalCompanyId}
+
+          companyName={
+            COMPANY_NAMES[modalCompanyId]
+          }
+
+          competencies={
+            companies[modalCompanyId].competencies
+          }
+
+          onCreate={(month, year, sourceId) =>
+
+            handleCreate(
+
+              modalCompanyId,
+
+              month,
+
+              year,
+
+              sourceId
+
+            )
+
+          }
+
+          onClose={() =>
+
+            setModalCompanyId(null)
+
+          }
+
         />
 
       )}
@@ -1031,4 +1713,5 @@ export default function Competencia() {
     </section>
 
   )
-}   
+
+}

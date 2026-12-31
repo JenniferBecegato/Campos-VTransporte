@@ -1,102 +1,121 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent
-} from 'react'
-
+import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
+import { Link } from 'react-router'
 
+import type { FormEvent } from 'react'
 import type { Competency } from '../types/competency'
 
-import {
-  MONTHS,
-  competencyLabel
-} from '../utils/competency'
+import { competencyLabel } from '../utils/competency'
 
-interface Props {
+interface NewCompetencyModalProps {
+  companyName: string
   competencies: Competency[]
-
   onCreate: (
     month: number,
     year: number,
     sourceId: string | null
   ) => Promise<void>
-
   onClose: () => void
 }
 
+type CreationMode = 'registration' | 'duplicate'
+
+const MONTHS = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro'
+]
+
 export default function NewCompetencyModal({
+  companyName,
   competencies,
   onCreate,
   onClose
-}: Props) {
-
-  const dialogRef = useRef<HTMLDialogElement>(null)
+}: NewCompetencyModalProps) {
 
   const latest = competencies[0]
   const today = new Date()
 
-  const initialMonth = latest
-    ? latest.month === 12
-      ? 1
-      : latest.month + 1
-    : today.getMonth() + 1
-
-  const initialYear = latest
-    ? latest.month === 12
-      ? latest.year + 1
-      : latest.year
-    : today.getFullYear()
-
-  const [month, setMonth] = useState(initialMonth)
-
-  const [year, setYear] = useState(
-    String(initialYear)
+  const [month, setMonth] = useState(
+    latest
+      ? latest.month % 12 + 1
+      : today.getMonth() + 1
   )
 
-  const [mode, setMode] = useState<
-    'registry' | 'duplicate'
-  >('registry')
+  const [year, setYear] = useState(
+    latest
+      ? latest.year + (latest.month === 12 ? 1 : 0)
+      : today.getFullYear()
+  )
+
+  const [mode, setMode] =
+    useState<CreationMode>('registration')
 
   const [sourceId, setSourceId] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  const yearValid =
+    Number.isInteger(year) &&
+    year >= 1900 &&
+    year <= 9999
+
+  const existing = competencies.find(
+    competency =>
+      competency.month === month &&
+      competency.year === year
+  )
+
+  const eligibleSources = competencies
+    .filter(competency =>
+      competency.year < year ||
+      (
+        competency.year === year &&
+        competency.month < month
+      )
+    )
+    .sort(
+      (a, b) =>
+        b.year - a.year ||
+        b.month - a.month
+    )
+
+  const effectiveSourceId =
+    eligibleSources.find(
+      competency => competency.id === sourceId
+    )?.id ??
+    eligibleSources[0]?.id ??
+    ''
 
   useEffect(() => {
 
-    const dialog = dialogRef.current
-
-    dialog?.showModal()
-
-    return () => {
-      dialog?.close()
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !busy) {
+        onClose()
+      }
     }
 
-  }, [])
+    window.addEventListener(
+      'keydown',
+      handleKeyDown
+    )
 
-  const numericYear = Number(year)
-
-  const previousCompetencies = competencies.filter(
-    competency =>
-      competency.year < numericYear ||
-      (
-        competency.year === numericYear &&
-        competency.month < month
+    return () =>
+      window.removeEventListener(
+        'keydown',
+        handleKeyDown
       )
-  )
 
-  const selectedSource = previousCompetencies.some(
-    competency => competency.id === sourceId
-  )
-    ? sourceId
-    : previousCompetencies[0]?.id ?? ''
-
-  const alreadyExists = competencies.some(
-    competency =>
-      competency.year === numericYear &&
-      competency.month === month
-  )
+  }, [busy, onClose])
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
@@ -104,34 +123,41 @@ export default function NewCompetencyModal({
 
     event.preventDefault()
 
-    setSaving(true)
+    if (busy) return
+
     setError('')
+
+    if (!yearValid) {
+      setError('Informe um ano válido.')
+      return
+    }
+
+    if (existing) {
+      setError(
+        'Esta competência já existe para esta empresa.'
+      )
+      return
+    }
+
+    if (
+      mode === 'duplicate' &&
+      !effectiveSourceId
+    ) {
+      setError(
+        'Selecione uma competência anterior.'
+      )
+      return
+    }
+
+    setBusy(true)
 
     try {
 
-      if (
-        !Number.isInteger(numericYear) ||
-        numericYear < 1900 ||
-        numericYear > 9999
-      ) {
-        throw new Error('Informe um ano válido.')
-      }
-
-      if (alreadyExists) {
-        throw new Error('Essa competência já existe.')
-      }
-
-      if (mode === 'duplicate' && !selectedSource) {
-        throw new Error(
-          'Selecione uma competência anterior.'
-        )
-      }
-
       await onCreate(
         month,
-        numericYear,
+        year,
         mode === 'duplicate'
-          ? selectedSource
+          ? effectiveSourceId
           : null
       )
 
@@ -142,12 +168,12 @@ export default function NewCompetencyModal({
       setError(
         error instanceof Error
           ? error.message
-          : 'Erro ao criar competência.'
+          : 'Não foi possível criar a competência.'
       )
 
     } finally {
 
-      setSaving(false)
+      setBusy(false)
 
     }
 
@@ -155,262 +181,288 @@ export default function NewCompetencyModal({
 
   return (
 
-    <dialog
-      ref={dialogRef}
-      onCancel={event => {
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/45 p-4">
 
-        event.preventDefault()
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-competency-title"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 text-[#1c3749] shadow-xl sm:p-6"
+      >
 
-        if (!saving) {
-          onClose()
-        }
-
-      }}
-      className="fixed inset-0 m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/40"
-    >
-
-      <div className="mb-5 flex items-center justify-between">
-
-        <h2 className="text-lg font-bold text-campos-navy">
-          Nova competência
-        </h2>
-
-        <button
-          type="button"
-          aria-label="Fechar"
-          onClick={onClose}
-          disabled={saving}
-          className="text-slate-500"
-        >
-          <X size={20} />
-        </button>
-
-      </div>
-
-      <form onSubmit={handleSubmit}>
-
-        <div className="grid grid-cols-2 gap-3">
+        <div className="mb-5 flex items-start justify-between gap-3">
 
           <div>
 
-            <label
-              htmlFor="new-month"
-              className="mb-1 block text-xs text-slate-500"
+            <h2
+              id="new-competency-title"
+              className="text-xl font-bold"
             >
-              Mês
-            </label>
+              Nova competência
+            </h2>
 
-            <select
-              id="new-month"
-              value={month}
-              onChange={event =>
-                setMonth(Number(event.target.value))
-              }
-              disabled={saving}
-              className="w-full rounded-lg border border-slate-300 bg-campos-light p-2.5 text-sm"
-            >
-
-              {MONTHS.map((name, index) => (
-
-                <option
-                  key={name}
-                  value={index + 1}
-                >
-                  {name}
-                </option>
-
-              ))}
-
-            </select>
+            <p className="mt-1 text-sm font-semibold text-slate-600">
+              Empresa: {companyName}
+            </p>
 
           </div>
-
-          <div>
-
-            <label
-              htmlFor="new-year"
-              className="mb-1 block text-xs text-slate-500"
-            >
-              Ano
-            </label>
-
-            <input
-              id="new-year"
-              type="number"
-              min="1900"
-              max="9999"
-              value={year}
-              onChange={event =>
-                setYear(event.target.value)
-              }
-              required
-              disabled={saving}
-              className="min-w-0 w-full rounded-lg border border-slate-300 bg-campos-light p-2.5 text-sm"
-            />
-
-          </div>
-
-        </div>
-
-        <p className="mb-2 mt-5 text-xs font-medium text-slate-500">
-          Como montar a lista
-        </p>
-
-        <div className="space-y-2">
-
-          <label className={`flex gap-3 rounded-xl border p-3 ${
-            mode === 'registry'
-              ? 'border-campos-navy bg-campos-light'
-              : 'border-slate-200'
-          }`}>
-
-            <input
-              type="radio"
-              name="creation-mode"
-              checked={mode === 'registry'}
-              onChange={() => setMode('registry')}
-              disabled={saving}
-              className="mt-1 accent-campos-navy"
-            />
-
-            <div>
-
-              <p className="text-sm font-semibold">
-                Gerar do cadastro
-              </p>
-
-              <p className="mt-1 text-sm leading-5 text-slate-500">
-                Entram os funcionários ativos que recebem VT,
-                com seus valores padrão e sem situação.
-              </p>
-
-            </div>
-
-          </label>
-
-          <label className={`flex gap-3 rounded-xl border p-3 ${
-            mode === 'duplicate'
-              ? 'border-campos-navy bg-campos-light'
-              : 'border-slate-200'
-          }`}>
-
-            <input
-              type="radio"
-              name="creation-mode"
-              checked={mode === 'duplicate'}
-              onChange={() => setMode('duplicate')}
-              disabled={saving}
-              className="mt-1 accent-campos-navy"
-            />
-
-            <div>
-
-              <p className="text-sm font-semibold">
-                Duplicar um mês anterior
-              </p>
-
-              <p className="mt-1 text-sm leading-5 text-slate-500">
-                Copia valores e situações. Funcionários removidos
-                daquele mês não são copiados.
-              </p>
-
-            </div>
-
-          </label>
-
-        </div>
-
-        {mode === 'duplicate' && (
-
-          <div className="mt-3">
-
-            <label
-              htmlFor="source-month"
-              className="mb-1 block text-xs text-slate-500"
-            >
-              Competência de origem
-            </label>
-
-            <select
-              id="source-month"
-              value={selectedSource}
-              onChange={event =>
-                setSourceId(event.target.value)
-              }
-              disabled={
-                saving ||
-                previousCompetencies.length === 0
-              }
-              className="w-full rounded-lg border border-slate-300 p-3 text-sm"
-            >
-
-              {previousCompetencies.length === 0 && (
-
-                <option value="">
-                  Nenhum mês anterior disponível
-                </option>
-
-              )}
-
-              {previousCompetencies.map(competency => (
-
-                <option
-                  key={competency.id}
-                  value={competency.id}
-                >
-                  {competencyLabel(competency)}
-                </option>
-
-              ))}
-
-            </select>
-
-          </div>
-
-        )}
-
-        {(error || alreadyExists) && (
-
-          <div
-            role="alert"
-            className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700"
-          >
-            {error || 'Essa competência já existe.'}
-          </div>
-
-        )}
-
-        <div className="mt-5 grid grid-cols-2 gap-2">
 
           <button
             type="button"
+            aria-label="Fechar"
             onClick={onClose}
-            disabled={saving}
-            className="rounded-full border border-slate-300 px-4 py-3 text-sm font-medium"
+            disabled={busy}
+            className="rounded-full p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
           >
-            Cancelar
-          </button>
-
-          <button
-            type="submit"
-            disabled={
-              saving ||
-              alreadyExists ||
-              (
-                mode === 'duplicate' &&
-                !selectedSource
-              )
-            }
-            className="rounded-full bg-campos-navy px-4 py-3 text-sm font-semibold text-white"
-          >
-            {saving ? 'Criando...' : 'Criar competência'}
+            <X size={20} />
           </button>
 
         </div>
 
-      </form>
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-5"
+        >
 
-    </dialog>
+          {/* Mês e ano */}
+
+          <div className="grid grid-cols-2 gap-3">
+
+            <label className="min-w-0 text-sm font-medium">
+
+              Mês
+
+              <select
+                value={month}
+                onChange={event => {
+                  setMonth(
+                    Number(event.target.value)
+                  )
+                  setError('')
+                }}
+                disabled={busy}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"
+              >
+
+                {MONTHS.map((label, index) => (
+                  <option
+                    key={label}
+                    value={index + 1}
+                  >
+                    {label}
+                  </option>
+                ))}
+
+              </select>
+
+            </label>
+
+            <label className="min-w-0 text-sm font-medium">
+
+              Ano
+
+              <input
+                type="number"
+                min={1900}
+                max={9999}
+                step={1}
+                required
+                value={year || ''}
+                onChange={event => {
+                  setYear(
+                    Number(event.target.value)
+                  )
+                  setError('')
+                }}
+                disabled={busy}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"
+              />
+
+            </label>
+
+          </div>
+
+          {/* Forma de criação */}
+
+          <fieldset
+            className="space-y-2"
+            disabled={busy}
+          >
+
+            <legend className="mb-2 text-sm font-semibold">
+              Como deseja criar o mês?
+            </legend>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-300 p-3">
+
+              <input
+                type="radio"
+                name="creation-mode"
+                checked={mode === 'registration'}
+                onChange={() => {
+                  setMode('registration')
+                  setError('')
+                }}
+                className="mt-1 accent-[#1c3749]"
+              />
+
+              <span>
+
+                <span className="block text-sm font-semibold">
+                  Gerar a partir do cadastro
+                </span>
+
+                <span className="mt-1 block text-xs leading-5 text-slate-500">
+                  Escolha quem incluir na lista desta empresa. Os valores vêm do cadastro.
+                </span>
+
+              </span>
+
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-300 p-3">
+
+              <input
+                type="radio"
+                name="creation-mode"
+                checked={mode === 'duplicate'}
+                onChange={() => {
+                  setMode('duplicate')
+                  setError('')
+                }}
+                className="mt-1 accent-[#1c3749]"
+              />
+
+              <span>
+
+                <span className="block text-sm font-semibold">
+                  Duplicar um mês anterior
+                </span>
+
+                <span className="mt-1 block text-xs leading-5 text-slate-500">
+                  Mostra os funcionários do mês escolhido com seus valores e situações. Adicione um por vez ou todos juntos.
+                </span>
+
+              </span>
+
+            </label>
+
+          </fieldset>
+
+          {/* Competência de origem */}
+
+          {mode === 'duplicate' && (
+
+            <label className="block text-sm font-medium">
+
+              Competência de origem
+
+              <select
+                value={effectiveSourceId}
+                onChange={event => {
+                  setSourceId(event.target.value)
+                  setError('')
+                }}
+                disabled={
+                  busy ||
+                  eligibleSources.length === 0
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"
+              >
+
+                {eligibleSources.length === 0 && (
+                  <option value="">
+                    Nenhum mês anterior disponível
+                  </option>
+                )}
+
+                {eligibleSources.map(competency => (
+                  <option
+                    key={competency.id}
+                    value={competency.id}
+                  >
+                    {competencyLabel(competency)}
+                  </option>
+                ))}
+
+              </select>
+
+            </label>
+
+          )}
+
+          {/* Avisos */}
+
+          {existing && (
+
+            <p
+              role="alert"
+              className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+            >
+              {competencyLabel(existing)} já existe para {companyName}.
+              <Link
+                to={`/competencia?empresa=${existing.company_id}&id=${existing.id}&ano=${existing.year}`}
+                onClick={onClose}
+                className="mt-2 block w-fit font-semibold underline underline-offset-2"
+              >
+                Abrir competência
+              </Link>
+            </p>
+
+          )}
+
+          {error && (
+
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 p-3 text-sm text-red-700"
+            >
+              {error}
+            </p>
+
+          )}
+
+          {/* Botões */}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className="rounded-full border border-slate-300 px-4 py-2.5 text-sm font-medium disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+
+            <button
+              type="submit"
+              disabled={
+                busy ||
+                !yearValid ||
+                Boolean(existing) ||
+                (
+                  mode === 'duplicate' &&
+                  !effectiveSourceId
+                )
+              }
+              className="rounded-full bg-[#1c3749] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#294c64] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+
+              {busy
+                ? 'Criando...'
+                : 'Criar competência'}
+
+            </button>
+
+          </div>
+
+        </form>
+
+      </section>
+
+    </div>
 
   )
+
 }

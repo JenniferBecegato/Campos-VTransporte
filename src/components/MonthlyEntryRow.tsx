@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { UserMinus, AlertTriangle } from 'lucide-react'
+import StatusField from './StatusField'
+import { useRef, useState } from 'react'
+import { UserMinus, AlertTriangle, X } from 'lucide-react'
 
 import type { Employee } from '../types/employee'
 
@@ -46,18 +47,6 @@ export default function MonthlyEntryRow({
     entry.amount,
     employee.default_amount
   )
-
-  const availableOptions = options.filter(
-    option => option.active && option.label.trim() !== ''
-  )
-
-  const currentStatus = entry.status ?? ''
-
-  const legacyStatus =
-    currentStatus !== '' &&
-    !availableOptions.some(
-      option => option.label === currentStatus
-    )
 
   async function saveAmount() {
 
@@ -124,15 +113,10 @@ export default function MonthlyEntryRow({
 
   }
 
+  const removalDialog = useRef<HTMLDialogElement>(null)
+
   async function removeEmployee() {
-
-    const confirmed = window.confirm(
-      `Tirar ${employee.name} somente deste mês? O cadastro será preservado.`
-    )
-
-    if (!confirmed) {
-      return
-    }
+    removalDialog.current?.close()
 
     setRemoving(true)
     setError('')
@@ -159,7 +143,7 @@ export default function MonthlyEntryRow({
 
   return (
 
-    <li className="grid grid-cols-2 items-center gap-3 px-4 py-3 even:bg-white odd:bg-[#f3f6f8] md:grid-cols-[minmax(0,1fr)_160px_180px_40px]">
+    <li className="grid grid-cols-2 items-center gap-3 px-4 py-3 even:bg-white odd:bg-[#f3f6f8] md:grid-cols-[minmax(0,1fr)_132px_160px_40px]">
 
       {/* Nome */}
 
@@ -243,7 +227,7 @@ export default function MonthlyEntryRow({
 
             }}
             disabled={savingAmount || removing}
-            className="min-w-0 w-full bg-transparent py-2.5 text-right text-sm font-medium outline-none"
+            className="min-w-0 w-full bg-transparent py-2.5 text-center text-sm font-medium outline-none"
           />
 
         </div>
@@ -266,40 +250,8 @@ export default function MonthlyEntryRow({
           Situação
         </label>
 
-        <select
-          aria-label={`Situação de ${employee.name}`}
-          value={currentStatus}
-          onChange={event =>
-            void saveStatus(event.target.value)
-          }
-          disabled={savingStatus || removing}
-          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-sm"
-        >
-
-          <option value="">
-            — normal —
-          </option>
-
-          {legacyStatus && (
-
-            <option value={currentStatus}>
-              {currentStatus} (inativa)
-            </option>
-
-          )}
-
-          {availableOptions.map(option => (
-
-            <option
-              key={option.id}
-              value={option.label}
-            >
-              {option.label}
-            </option>
-
-          ))}
-
-        </select>
+        <StatusField name={employee.name} value={entry.status ?? ''} options={options}
+          disabled={savingStatus || removing} onCommit={saveStatus} />
 
         {savingStatus && (
 
@@ -317,7 +269,7 @@ export default function MonthlyEntryRow({
         type="button"
         title="Tirar somente deste mês"
         aria-label={`Tirar ${employee.name} somente deste mês`}
-        onClick={removeEmployee}
+        onClick={() => removalDialog.current?.showModal()}
         disabled={
           removing ||
           savingAmount ||
@@ -329,6 +281,32 @@ export default function MonthlyEntryRow({
         <UserMinus size={18} />
 
       </button>
+
+      <dialog ref={removalDialog}
+        aria-labelledby={`remove-title-${entry.id}`}
+        aria-describedby={`remove-description-${entry.id}`}
+        className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl bg-white p-6 text-center text-campos-navy shadow-2xl backdrop:bg-slate-950/45 backdrop:backdrop-blur-sm">
+        <button type="button" aria-label="Fechar" onClick={() => removalDialog.current?.close()}
+          className="absolute right-3 top-3 rounded-full p-2 text-slate-500 hover:bg-slate-100">
+          <X size={18} />
+        </button>
+        <div className="mx-auto mb-4 grid size-14 place-items-center rounded-full bg-red-50 text-red-600">
+          <UserMinus size={26} />
+        </div>
+        <h2 id={`remove-title-${entry.id}`} className="text-xl font-bold">Remover deste mês?</h2>
+        <div id={`remove-description-${entry.id}`} className="mt-2 text-sm">
+          <p className="break-words font-semibold">{employee.name}</p>
+          <p className="mt-3 leading-6 text-slate-600">
+            Apenas o lançamento deste mês será removido. O cadastro e os outros meses serão mantidos.
+          </p>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 text-sm font-semibold">
+          <button type="button" autoFocus onClick={() => removalDialog.current?.close()}
+            className="rounded-full border border-slate-300 py-3 hover:bg-slate-50">Cancelar</button>
+          <button type="button" onClick={removeEmployee}
+            className="rounded-full bg-red-600 py-3 text-white hover:bg-red-700">Remover</button>
+        </div>
+      </dialog>
 
       {error && (
 

@@ -8,12 +8,16 @@ import type {
 } from '../types/competency'
 
 import type { Employee } from '../types/employee'
+import type { CompanyId } from '../types/company'
 
-export async function listCompetencies(): Promise<Competency[]> {
+export async function listCompetencies(
+  companyId: CompanyId = 1
+): Promise<Competency[]> {
 
   const { data, error } = await supabase
     .from('competencies')
-    .select('id, month, year')
+    .select('*')
+    .eq('company_id', companyId)
     .order('year', { ascending: false })
     .order('month', { ascending: false })
 
@@ -21,27 +25,65 @@ export async function listCompetencies(): Promise<Competency[]> {
     throw new Error(error.message)
   }
 
-  return (data ?? []) as Competency[]
+  return (data ?? []).map(item => ({
+    ...item,
+    from_previous_month: item.from_previous_month || isLocalCopy(item.id)
+  }))
 
+}
+
+// Compatibilidade com projetos que ainda não aplicaram a migração de seleção mensal.
+function isLocalCopy(id: string) {
+  try {
+    return localStorage.getItem('competency-copy:' + id) === '1'
+  } catch {
+    return false
+  }
+}
+
+async function prepareCopy(month: number, year: number, sourceId: string, companyId: CompanyId) {
+  const params = { p_month: month, p_year: year, p_source_id: sourceId, p_company_id: companyId }
+  const result = await supabase.rpc('prepare_competency', params)
+  if (result.error?.code !== 'PGRST202') return result
+
+  const copy = await supabase.rpc('create_competency', params)
+  if (copy.error) return copy
+  const { error } = await supabase.from('monthly_entries')
+    .update({ removed: true })
+    .eq('competency_id', copy.data)
+    .eq('company_id', companyId)
+  if (error) {
+    throw new Error('O mês foi criado, mas não foi possível desmarcar os lançamentos. Confira o Histórico antes de exportar.')
+  }
+  try {
+    localStorage.setItem('competency-copy:' + copy.data, '1')
+  } catch {
+    // A lista permanece disponível na sessão atual.
+  }
+  return copy
 }
 
 export async function createCompetency(
   month: number,
   year: number,
-  sourceId: string | null
+  sourceId: string | null,
+  companyId: CompanyId = 1
 ): Promise<Competency> {
 
-  const { data, error } = await supabase
-    .rpc('create_competency', {
-      p_month: month,
-      p_year: year,
-      p_source_id: sourceId
-    })
+  // A rotina de cópia inclui lançamentos automaticamente. A seleção manual começa vazia.
+  const { data, error } = sourceId === null
+    ? await supabase.from('competencies')
+        .insert({ month, year, company_id: companyId })
+        .select('id')
+        .single()
+    : await prepareCopy(month, year, sourceId, companyId)
 
   if (error) {
 
     if (error.code === '23505') {
-      throw new Error('Essa competência já existe.')
+      throw new Error(
+        'Essa competência já existe para esta empresa.'
+      )
     }
 
     throw new Error(error.message)
@@ -49,7 +91,9 @@ export async function createCompetency(
   }
 
   return {
-    id: data as string,
+    id: sourceId === null ? data.id : data,
+    from_previous_month: sourceId !== null,
+    company_id: companyId,
     month,
     year
   }
@@ -57,13 +101,15 @@ export async function createCompetency(
 }
 
 export async function listMonthlyEntries(
-  competencyId: string
+  competencyId: string,
+  companyId: CompanyId = 1
 ): Promise<MonthlyEntry[]> {
 
   const { data, error } = await supabase
     .from('monthly_entries')
     .select('*')
     .eq('competency_id', competencyId)
+    .eq('company_id', companyId)
 
   if (error) {
     throw new Error(error.message)
@@ -75,13 +121,15 @@ export async function listMonthlyEntries(
 
 export async function updateMonthlyEntry(
   id: string,
-  patch: MonthlyEntryPatch
+  patch: MonthlyEntryPatch,
+  companyId: CompanyId = 1
 ): Promise<MonthlyEntry> {
 
   const { data, error } = await supabase
     .from('monthly_entries')
     .update(patch)
     .eq('id', id)
+    .eq('company_id', companyId)
     .select()
     .single()
 
@@ -95,16 +143,25 @@ export async function updateMonthlyEntry(
 
 export async function addEmployeeToCompetency(
   competencyId: string,
-  employee: Employee
+  employee: Employee,
+  companyId: CompanyId = 1,
+  status: string | null = null
 ): Promise<MonthlyEntry> {
+
+  if (employee.company_id !== companyId) {
+    throw new Error(
+      'Este funcionário pertence a outra empresa.'
+    )
+  }
 
   const { data, error } = await supabase
     .from('monthly_entries')
     .insert({
       competency_id: competencyId,
       employee_id: employee.id,
+      company_id: companyId,
       amount: employee.default_amount,
-      status: null,
+      status,
       removed: false
     })
     .select()
@@ -114,7 +171,7 @@ export async function addEmployeeToCompetency(
 
     if (error.code === '23505') {
       throw new Error(
-        'Este funcionário já possui um lançamento nesta competência. Atualize a página.'
+        'Este funcionário já possui um lançamento nesta competência.'
       )
     }
 
@@ -170,32 +227,26 @@ export async function createStatusOption(
 
 }
 
-export async function setStatusOptionActive(
-  id: string,
-  active: boolean
-): Promise<StatusOption> {
-
+export async function setStatusOptionsActive(ids: string[], active: boolean): Promise<StatusOption[]> {
   const { data, error } = await supabase
     .from('status_options')
     .update({ active })
-    .eq('id', id)
+    .in('id', ids)
     .select()
-    .single()
 
-  if (error) {
-    throw new Error(error.message)
-  }
-
-  return data as StatusOption
-
+  if (error) throw new Error(error.message)
+  if (data.length !== ids.length) throw new Error('Atualização incompleta.')
+  return data as StatusOption[]
 }
 
-export async function getCompanyName(): Promise<string> {
+export async function getCompanyName(
+  companyId: CompanyId = 1
+): Promise<string> {
 
   const { data, error } = await supabase
     .from('settings')
     .select('company_name')
-    .eq('id', 1)
+    .eq('id', companyId)
     .single()
 
   if (error) {

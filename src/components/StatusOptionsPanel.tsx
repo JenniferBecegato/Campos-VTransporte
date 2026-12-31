@@ -4,7 +4,7 @@ import type { StatusOption } from '../types/competency'
 interface Props {
   options: StatusOption[]
   onAdd: (label: string) => Promise<void>
-  onToggle: (option: StatusOption) => Promise<void>
+  onToggle: (ids: string[], active: boolean) => Promise<void>
   onClose: () => void
 }
 
@@ -13,17 +13,21 @@ export default function StatusOptionsPanel({ options, onAdd, onToggle, onClose }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  async function save(option?: StatusOption) {
+  const named = options.filter(option => option.label.trim())
+  const all = named.length > 0 && named.every(option => option.active)
+  const partial = !all && named.some(option => option.active)
+
+  async function save(ids?: string[], active = false) {
     setBusy(true)
     setError('')
     try {
-      if (option) await onToggle(option)
+      if (ids) await onToggle(ids, active)
       else {
         await onAdd(label.trim())
         setLabel('')
       }
     } catch {
-      setError('Não foi possível salvar o status. Confira se o nome já existe e tente novamente.')
+      setError(ids ? 'Não foi possível atualizar as situações. Tente novamente.' : 'Não foi possível salvar o status. Confira se o nome já existe e tente novamente.')
     } finally {
       setBusy(false)
     }
@@ -46,10 +50,16 @@ export default function StatusOptionsPanel({ options, onAdd, onToggle, onClose }
           disabled={busy || !label.trim()}>Adicionar</button>
       </form>
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {options.map(option => (
+      <label className="flex items-center gap-2 border-b border-slate-200 pb-2 font-semibold text-campos-navy">
+        <input type="checkbox" checked={all} disabled={busy || !named.length}
+          ref={input => { if (input) input.indeterminate = partial }}
+          onChange={event => void save(named.map(option => option.id), event.target.checked)} />
+        Selecionar todas
+      </label>
+      {named.map(option => (
         <label key={option.id} className="flex items-center gap-2">
           <input type="checkbox" checked={option.active} disabled={busy}
-            onChange={() => void save(option)} />
+            onChange={event => void save([option.id], event.target.checked)} />
           {option.label}
         </label>
       ))}
